@@ -23,6 +23,7 @@ const sections = [
     items: [
       { href: '/admin/playlists', label: '歌單管理', roles: [ROLES.SUPER_ADMIN, ROLES.PLAYLIST_MAKER] },
       { href: '/admin/playlist-covers', label: '封面生成器', roles: [ROLES.SUPER_ADMIN, ROLES.PLAYLIST_MAKER, ROLES.ART_DIRECTOR] },
+      { href: '/admin/weekly-chart', label: '本週熱彈圖表', roles: [ROLES.SUPER_ADMIN] },
     ]
   },
   {
