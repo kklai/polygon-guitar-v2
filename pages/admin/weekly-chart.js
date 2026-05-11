@@ -4,15 +4,58 @@ import html2canvas from 'html2canvas'
 import Layout from '@/components/Layout'
 import AdminGuard from '@/components/AdminGuard'
 import Link from '@/components/Link'
-import WeeklyChartPoster from '@/components/WeeklyChartPoster'
-import { getTab } from '@/lib/tabs'
+import WeeklyChartPoster, {
+  WEEKLY_CHART_POSTER_W,
+  WEEKLY_CHART_POSTER_H
+} from '@/components/WeeklyChartPoster'
+import { getTab, getTabArtistId } from '@/lib/tabs'
 import { getSongThumbnail } from '@/lib/getSongThumbnail'
+import { buildArtistMap, resolveArtistName as resolveArtistDisplayName } from '@/lib/useArtistMap'
 import { ArrowLeft, ChevronDown, ChevronUp, Trash2, Download } from 'lucide-react'
 
-const DRAFT_KEY = 'pg_weekly_chart_draft'
+const DRAFT_KEY = 'pg_weekly_chart_draft_v2'
+/** 舊版只存 tab id 陣列，首次載入仍會還原 */
+const DRAFT_KEY_LEGACY = 'pg_weekly_chart_draft'
 
 function emptyChart() {
   return Array(10).fill(null)
+}
+
+function isLegacyDraftIds(parsed) {
+  return (
+    Array.isArray(parsed) &&
+    parsed.length === 10 &&
+    parsed.every((x) => x === null || typeof x === 'string')
+  )
+}
+
+function isV2DraftSlots(parsed) {
+  return (
+    Array.isArray(parsed) &&
+    parsed.length === 10 &&
+    parsed.every(
+      (x) =>
+        x === null ||
+        (typeof x === 'object' &&
+          x !== null &&
+          typeof x.id === 'string' &&
+          x.id.length > 0)
+    )
+  )
+}
+
+function posterTitleForSlot(slot) {
+  if (!slot) return '—'
+  const c = slot.displayTitle != null ? String(slot.displayTitle).trim() : ''
+  if (c) return c
+  return slot.title || '—'
+}
+
+function posterArtistForSlot(slot) {
+  if (!slot) return '—'
+  const c = slot.displayArtist != null ? String(slot.displayArtist).trim() : ''
+  if (c) return c
+  return slot.artistName || '—'
 }
 
 function preloadCoverUrls(urls) {
@@ -31,7 +74,8 @@ function preloadCoverUrls(urls) {
 }
 
 export default function WeeklyChartAdminPage() {
-  const posterRef = useRef(null)
+  /** 匯出專用：螢幕外 1:1，唔放入 scale()，否則 html2canvas 會用錯尺寸而疊字 */
+  const posterCaptureRef = useRef(null)
   /** Skip persisting until draft restore finishes (avoid wiping localStorage). */
   const skipPersistRef = useRef(true)
   const draftRestoreRanRef = useRef(false)
@@ -48,20 +92,40 @@ export default function WeeklyChartAdminPage() {
     setTimeout(() => setMessage(null), 5000)
   }, [])
 
+  /** id / lower(id) → artist row（搵縮圖用） */
   const artistById = useMemo(() => {
     const m = new Map()
     for (const a of artists) {
-      if (a.id) m.set(a.id, a)
+      if (a.id) {
+        m.set(a.id, a)
+        m.set(String(a.id).toLowerCase(), a)
+      }
+    }
+    return m
+  }, [artists])
+
+  /** 與搜尋頁／首頁一致：getTabArtistId + artists 對照 + legacy `artist` / `artistName` */
+  const artistMap = useMemo(() => {
+    const m = buildArtistMap(artists)
+    for (const a of artists) {
+      if (a.id && a.name) m.set(String(a.id).toLowerCase(), a.name)
     }
     return m
   }, [artists])
 
   const resolveArtistName = useCallback(
     (tab) => {
-      if (tab.artistName) return tab.artistName
-      const aid = tab.artistId
-      if (aid && artistById.has(aid)) return artistById.get(aid).name || '—'
-      return '—'
+      const name = resolveArtistDisplayName(tab, artistMap)
+      return name && String(name).trim() ? String(name).trim() : '—'
+    },
+    [artistMap]
+  )
+
+  const artistRecordForTab = useCallback(
+    (tab) => {
+      const aid = getTabArtistId(tab)
+      if (!aid) return null
+      return artistById.get(aid) || artistById.get(String(aid).toLowerCase()) || null
     },
     [artistById]
   )
@@ -92,17 +156,21 @@ export default function WeeklyChartAdminPage() {
     async (tab) => {
       const full = await getTab(tab.id, { skipCache: false })
       if (!full) return null
-      const art = full.artistId ? artistById.get(full.artistId) : null
+      const art = artistRecordForTab(full)
       const artistPhoto = art?.photo || null
       const coverUrl = getSongThumbnail(full, { artistPhoto }) || null
+      const merged = { ...tab, ...full }
+      const displayName = resolveArtistDisplayName(merged, artistMap).trim()
       return {
         id: full.id,
         title: full.title || '—',
-        artistName: full.artistName || art?.name || resolveArtistName({ ...tab, ...full }),
-        coverUrl
+        artistName: displayName || '—',
+        coverUrl,
+        displayTitle: '',
+        displayArtist: ''
       }
     },
-    [artistById, resolveArtistName]
+    [artistMap, artistRecordForTab]
   )
 
   // Restore draft once catalog is ready (avoid race with persist effect)
@@ -111,7 +179,9 @@ export default function WeeklyChartAdminPage() {
     if (draftRestoreRanRef.current) return
     draftRestoreRanRef.current = true
 
-    const raw = localStorage.getItem(DRAFT_KEY)
+    const rawV2 = localStorage.getItem(DRAFT_KEY)
+    const rawLegacy = rawV2 ? null : localStorage.getItem(DRAFT_KEY_LEGACY)
+    const raw = rawV2 || rawLegacy
     if (!raw) {
       skipPersistRef.current = false
       return
@@ -119,8 +189,15 @@ export default function WeeklyChartAdminPage() {
 
     let cancelled = false
     try {
-      const ids = JSON.parse(raw)
-      if (!Array.isArray(ids) || ids.length !== 10) {
+      const parsed = JSON.parse(raw)
+      if (!Array.isArray(parsed) || parsed.length !== 10) {
+        skipPersistRef.current = false
+        return
+      }
+
+      const legacy = isLegacyDraftIds(parsed)
+      const v2 = isV2DraftSlots(parsed)
+      if (!legacy && !v2) {
         skipPersistRef.current = false
         return
       }
@@ -129,17 +206,28 @@ export default function WeeklyChartAdminPage() {
         try {
           const next = emptyChart()
           for (let i = 0; i < 10; i++) {
-            const id = ids[i]
+            const cell = parsed[i]
+            const id = legacy ? cell : cell?.id
             if (!id) continue
             const full = await getTab(id)
             if (!full || cancelled) continue
-            const art = full.artistId ? artistById.get(full.artistId) : null
+            const aid = getTabArtistId(full)
+            const art = aid
+              ? artistById.get(aid) || artistById.get(String(aid).toLowerCase())
+              : null
             const coverUrl = getSongThumbnail(full, { artistPhoto: art?.photo || null }) || null
+            const displayName = resolveArtistDisplayName(full, artistMap).trim()
+            const displayTitle =
+              v2 && typeof cell.displayTitle === 'string' ? cell.displayTitle : ''
+            const displayArtist =
+              v2 && typeof cell.displayArtist === 'string' ? cell.displayArtist : ''
             next[i] = {
               id: full.id,
               title: full.title || '—',
-              artistName: full.artistName || art?.name || '—',
-              coverUrl
+              artistName: displayName || '—',
+              coverUrl,
+              displayTitle,
+              displayArtist
             }
           }
           if (!cancelled) {
@@ -157,15 +245,24 @@ export default function WeeklyChartAdminPage() {
     return () => {
       cancelled = true
     }
-  }, [catalogLoading, artistById, showMessage])
+  }, [catalogLoading, artistById, artistMap, showMessage])
 
   useEffect(() => {
     if (skipPersistRef.current || typeof window === 'undefined') return
     try {
-      localStorage.setItem(
-        DRAFT_KEY,
-        JSON.stringify(chart.map((s) => (s && s.id ? s.id : null)))
+      const payload = chart.map((s) =>
+        s && s.id
+          ? {
+              id: s.id,
+              displayTitle: s.displayTitle != null ? String(s.displayTitle) : '',
+              displayArtist: s.displayArtist != null ? String(s.displayArtist) : ''
+            }
+          : null
       )
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(payload))
+      try {
+        localStorage.removeItem(DRAFT_KEY_LEGACY)
+      } catch (_) {}
     } catch (_) {}
   }, [chart])
 
@@ -240,15 +337,27 @@ export default function WeeklyChartAdminPage() {
     setChart(emptyChart())
     try {
       localStorage.removeItem(DRAFT_KEY)
+      localStorage.removeItem(DRAFT_KEY_LEGACY)
     } catch (_) {}
     showMessage('已清空')
+  }
+
+  const setSlotDisplayField = (index, field, value) => {
+    if (field !== 'displayTitle' && field !== 'displayArtist') return
+    setChart((prev) => {
+      const slot = prev[index]
+      if (!slot) return prev
+      const next = [...prev]
+      next[index] = { ...slot, [field]: value }
+      return next
+    })
   }
 
   const posterEntries = useMemo(
     () =>
       chart.map((slot, i) => ({
-        title: slot?.title || '—',
-        artistName: slot?.artistName || '—',
+        title: posterTitleForSlot(slot),
+        artistName: posterArtistForSlot(slot),
         coverUrl: i < 3 ? slot?.coverUrl || null : null
       })),
     [chart]
@@ -261,18 +370,20 @@ export default function WeeklyChartAdminPage() {
       showMessage('請填滿 10 首歌曲才可匯出', 'error')
       return
     }
-    const el = posterRef.current
+    const el = posterCaptureRef.current
     if (!el) return
     const covers = chart.slice(0, 3).map((s) => s?.coverUrl).filter(Boolean)
     setExporting(true)
     try {
-      await preloadCoverUrls(covers)
+      await preloadCoverUrls(['/weekly-chart-base.png', ...covers])
       const canvas = await html2canvas(el, {
         scale: 2,
         useCORS: true,
         allowTaint: false,
         backgroundColor: '#FFD700',
-        logging: false
+        logging: false,
+        scrollX: 0,
+        scrollY: 0
       })
       await new Promise((resolve, reject) => {
         canvas.toBlob(
@@ -308,6 +419,22 @@ export default function WeeklyChartAdminPage() {
         <title>本週熱彈圖表 | Polygon Admin</title>
       </Head>
       <Layout>
+        {/* 螢幕外 1080×1350，專供 html2canvas（同 WeeklyChartPoster 畫布） */}
+        <div
+          aria-hidden
+          className="pointer-events-none"
+          style={{
+            position: 'fixed',
+            left: -10000,
+            top: 0,
+            width: `${WEEKLY_CHART_POSTER_W}px`,
+            height: `${WEEKLY_CHART_POSTER_H}px`,
+            zIndex: -1,
+            overflow: 'hidden'
+          }}
+        >
+          <WeeklyChartPoster ref={posterCaptureRef} entries={posterEntries} />
+        </div>
         <div className="mx-auto max-w-6xl px-4 py-6 md:px-8">
           <div className="mb-6 flex flex-wrap items-center gap-4">
             <Link
@@ -393,49 +520,91 @@ export default function WeeklyChartAdminPage() {
                   {chart.map((slot, index) => (
                     <li
                       key={index}
-                      className="flex items-center gap-2 rounded-lg bg-[#1a1a1a] px-3 py-2 text-sm"
+                      className="rounded-lg bg-[#1a1a1a] px-3 py-2 text-sm"
                     >
-                      <span className="w-6 flex-shrink-0 text-center font-bold text-[#FFD700]">
-                        {index + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        {slot ? (
-                          <>
-                            <div className="truncate text-white">{slot.title}</div>
-                            <div className="truncate text-xs text-[#B3B3B3]">{slot.artistName}</div>
-                          </>
-                        ) : (
-                          <span className="text-neutral-500">（空）</span>
-                        )}
-                      </div>
-                      <div className="flex flex-shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          aria-label="上移"
-                          disabled={index === 0}
-                          onClick={() => moveUp(index)}
-                          className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-30"
-                        >
-                          <ChevronUp className="h-5 w-5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="下移"
-                          disabled={index === 9}
-                          onClick={() => moveDown(index)}
-                          className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-30"
-                        >
-                          <ChevronDown className="h-5 w-5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="移除"
-                          disabled={!slot}
-                          onClick={() => removeAt(index)}
-                          className="rounded p-1 text-neutral-400 hover:bg-red-900/50 hover:text-red-300 disabled:opacity-30"
-                        >
-                          <Trash2 className="h-5 w-5" />
-                        </button>
+                      <div className="flex items-start gap-2">
+                        <span className="w-6 flex-shrink-0 pt-0.5 text-center font-bold text-[#FFD700]">
+                          {index + 1}
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          {slot ? (
+                            <>
+                              <div>
+                                <div className="truncate text-white">{slot.title}</div>
+                                <div className="truncate text-xs text-[#B3B3B3]">
+                                  {slot.artistName}
+                                </div>
+                              </div>
+                              <div className="grid gap-1.5 sm:grid-cols-2">
+                                <label className="block min-w-0">
+                                  <span className="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                                    海報歌名（可留空）
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={slot.displayTitle ?? ''}
+                                    onChange={(e) =>
+                                      setSlotDisplayField(index, 'displayTitle', e.target.value)
+                                    }
+                                    placeholder="留空則用樂譜歌名"
+                                    className="w-full rounded border border-neutral-700 bg-[#121212] px-2 py-1 text-xs text-white placeholder:text-neutral-600 outline-none focus:border-[#FFD700]"
+                                  />
+                                </label>
+                                <label className="block min-w-0">
+                                  <span className="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                                    海報歌手（可留空）
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={slot.displayArtist ?? ''}
+                                    onChange={(e) =>
+                                      setSlotDisplayField(index, 'displayArtist', e.target.value)
+                                    }
+                                    placeholder="留空則用樂譜歌手"
+                                    className="w-full rounded border border-neutral-700 bg-[#121212] px-2 py-1 text-xs text-white placeholder:text-neutral-600 outline-none focus:border-[#FFD700]"
+                                  />
+                                </label>
+                              </div>
+                              {(String(slot.displayTitle || '').trim() ||
+                                String(slot.displayArtist || '').trim()) && (
+                                <p className="text-[10px] text-[#B3B3B3]">
+                                  海報顯示：{posterTitleForSlot(slot)} · {posterArtistForSlot(slot)}
+                                </p>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-neutral-500">（空）</span>
+                          )}
+                        </div>
+                        <div className="flex flex-shrink-0 items-center gap-1 self-start pt-0.5">
+                          <button
+                            type="button"
+                            aria-label="上移"
+                            disabled={index === 0}
+                            onClick={() => moveUp(index)}
+                            className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                          >
+                            <ChevronUp className="h-5 w-5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="下移"
+                            disabled={index === 9}
+                            onClick={() => moveDown(index)}
+                            className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                          >
+                            <ChevronDown className="h-5 w-5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="移除"
+                            disabled={!slot}
+                            onClick={() => removeAt(index)}
+                            className="rounded p-1 text-neutral-400 hover:bg-red-900/50 hover:text-red-300 disabled:opacity-30"
+                          >
+                            <Trash2 className="h-5 w-5" />
+                          </button>
+                        </div>
                       </div>
                     </li>
                   ))}
@@ -458,29 +627,22 @@ export default function WeeklyChartAdminPage() {
             </div>
 
             <div>
-              <h2 className="mb-3 font-semibold text-white">預覽（與匯出一致）</h2>
+              <h2 className="mb-3 font-semibold text-white">
+                預覽（與匯出一致 · 真實 1080×1350 px，可橫直捲動）
+              </h2>
               <div
                 className="overflow-auto rounded-xl border border-neutral-800 bg-black/40 p-4"
-                style={{ maxHeight: '85vh' }}
+                style={{ maxHeight: '85vh', maxWidth: '100%' }}
               >
                 <div
                   style={{
-                    width: 1080 * 0.42,
-                    height: 1920 * 0.42,
-                    position: 'relative'
+                    width: `${WEEKLY_CHART_POSTER_W}px`,
+                    height: `${WEEKLY_CHART_POSTER_H}px`,
+                    position: 'relative',
+                    flexShrink: 0
                   }}
                 >
-                  <div
-                    style={{
-                      transform: 'scale(0.42)',
-                      transformOrigin: 'top left',
-                      position: 'absolute',
-                      left: 0,
-                      top: 0
-                    }}
-                  >
-                    <WeeklyChartPoster ref={posterRef} entries={posterEntries} />
-                  </div>
+                  <WeeklyChartPoster entries={posterEntries} />
                 </div>
               </div>
             </div>
