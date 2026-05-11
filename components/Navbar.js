@@ -144,13 +144,30 @@ export default function Navbar() {
                 style={{ height: 50, width: 'auto' }}
               />
               <div className="flex flex-col justify-center">
-                <img
-                  src={SITE_LOGO_TEXT_URL}
-                  alt={SITE_NAME}
-                  loading="eager"
-                  decoding="async"
-                  style={{ maxWidth: 155, marginTop: 4, marginBottom: 3 }}
-                />
+                <div className="relative" style={{ maxWidth: 155 }}>
+                  <img
+                    src={SITE_LOGO_TEXT_URL}
+                    alt={SITE_NAME}
+                    loading="eager"
+                    decoding="async"
+                    style={{ maxWidth: 155, marginTop: 4, marginBottom: 3 }}
+                  />
+                  {/* 隱藏按鈕：「G」上面（用 div 避免 <a> 嵌套 <a> 的 HTML 錯誤） */}
+                  <div
+                    role="button"
+                    aria-label="估歌遊戲"
+                    onClick={e => { e.preventDefault(); e.stopPropagation(); router.push('/game') }}
+                    style={{
+                      position: 'absolute',
+                      top: 4,
+                      left: '57%',
+                      width: '13%',
+                      bottom: 3,
+                      background: 'transparent',
+                      cursor: 'pointer',
+                    }}
+                  />
+                </div>
                 <span className="text-black tracking-[0.2em] navbar-tagline" style={{ fontSize: '1rem', lineHeight: '1.2rem'}}>
                   香港廣東歌結他譜網
                 </span>

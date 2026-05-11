@@ -70,9 +70,9 @@ function isMatch(track, targetTitle, targetArtist) {
   // 檢查歌手相似度（需要 >= 70% 相似度）
   const artistSim = artistNames.some(name => similarity(name, targetArtist) >= 0.7)
   
-  // 嚴格匹配：歌名相似度 >= 80% 且歌手相似度 >= 70%
-  // 或者歌名幾乎完全匹配（>= 95%）
-  return (titleSim >= 0.8 && artistSim) || titleSim >= 0.95
+  // 歌名相似度 >= 70% 且歌手相似度 >= 70%
+  // 或者歌名幾乎完全匹配（>= 90%）
+  return (titleSim >= 0.7 && artistSim) || titleSim >= 0.9
 }
 
 export default async function handler(req, res) {
@@ -128,82 +128,54 @@ export default async function handler(req, res) {
       })
     }
     
-    // 使用簡單搜尋語法（引號可能導致 400 錯誤）
-    const searchQuery = title && artist 
-      ? `${title} ${artist}`
-      : q
+    // 搜尋策略：3 層 fallback
+    // 1. field filter: track:{title} artist:{artist} （最精準）
+    // 2. title only field filter: track:{title} （唔限歌手）
+    // 3. 原始 query fallback
     
-    console.log('Spotify search query:', searchQuery)
-    
-    // Build search URL
-    const searchUrl = new URL('https://api.spotify.com/v1/search')
-    searchUrl.searchParams.append('q', searchQuery)
-    searchUrl.searchParams.append('type', 'track')
-    searchUrl.searchParams.append('limit', '10')
-    
-    console.log('Full search URL:', searchUrl.toString())
-    
-    const searchResponse = await fetch(searchUrl.toString(), {
-      headers: { 'Authorization': `Bearer ${tokenData.access_token}` }
-    })
-    
-    const searchData = await searchResponse.json()
-    
-    if (searchData.error) {
-      return res.status(500).json({ 
-        error: 'Search failed',
-        spotifyError: searchData.error
-      })
+    const doSearch = async (queryStr) => {
+      console.log('Spotify search query:', queryStr)
+      const url = new URL('https://api.spotify.com/v1/search')
+      url.searchParams.append('q', queryStr)
+      url.searchParams.append('type', 'track')
+      url.searchParams.append('limit', '10')
+      const res = await fetch(url.toString(), { headers: { 'Authorization': `Bearer ${tokenData.access_token}` } })
+      const data = await res.json()
+      if (data.error) console.error('Spotify error:', JSON.stringify(data.error))
+      return data.error ? [] : (data.tracks?.items || [])
     }
-    
-    let tracks = searchData.tracks?.items || []
-    
-    // 過濾結果：只保留匹配的
-    if (tracks.length > 0 && title) {
-      const filteredTracks = tracks.filter(track => isMatch(track, title, artist))
-      
-      // 如果過濾後還有結果，使用過濾後的
-      if (filteredTracks.length > 0) {
-        tracks = filteredTracks
-      } else {
-        // 完全沒有匹配的，返回空數組（讓前端去 YouTube 搜尋）
-        console.log('No matching tracks after filtering')
-        tracks = []
+
+    const applyFilter = (tracks, mustMatch) => {
+      if (!title || tracks.length === 0) return tracks
+      const filtered = tracks.filter(t => isMatch(t, title, artist))
+      // 有過濾結果就用，否則 mustMatch=true 返空，mustMatch=false 返原始
+      return filtered.length > 0 ? filtered : (mustMatch ? [] : tracks)
+    }
+
+    // 第 1 層：field filter（歌名 + 歌手）
+    let tracks = []
+    if (title && artist) {
+      // 只用英文部分 artist（Spotify 對中文 artist filter 支援較差）
+      const artistForFilter = artist.replace(/[\u4e00-\u9fff]/g, '').trim() || artist
+      const pass1 = await doSearch(`track:${title} artist:${artistForFilter}`)
+      tracks = applyFilter(pass1, false)
+    }
+
+    // 第 2 層：track field filter（只限歌名）
+    if (tracks.length === 0 && title) {
+      const pass2 = await doSearch(`track:${title}`)
+      tracks = applyFilter(pass2, false)
+    }
+
+    // 第 3 層：原始 query（最寬鬆）
+    if (tracks.length === 0) {
+      const fallbackQ = (title && artist) ? `${title} ${artist}` : (q || title || artist)
+      if (fallbackQ) {
+        const pass3 = await doSearch(fallbackQ)
+        tracks = applyFilter(pass3, false)
       }
     }
-    
-    // 如果精確搜尋沒有結果，嘗試更寬鬆的搜尋
-    if (tracks.length === 0 && q) {
-      console.log('Trying loose search:', q)
-      
-      const looseSearchUrl = new URL('https://api.spotify.com/v1/search')
-      looseSearchUrl.searchParams.append('q', q)
-      looseSearchUrl.searchParams.append('type', 'track')
-      looseSearchUrl.searchParams.append('limit', '10')
-      
-      const looseSearchResponse = await fetch(looseSearchUrl.toString(), {
-        headers: { 'Authorization': `Bearer ${tokenData.access_token}` }
-      })
-      
-      const looseData = await looseSearchResponse.json()
-      const looseTracks = looseData.tracks?.items || []
-      
-      // 同樣過濾寬鬆搜尋的結果
-      if (looseTracks.length > 0 && title) {
-        const filteredLoose = looseTracks.filter(track => isMatch(track, title, artist))
-        
-        if (filteredLoose.length > 0) {
-          tracks = filteredLoose
-        } else {
-          // 寬鬆搜尋也沒有匹配的，返回空數組
-          console.log('No matching tracks in loose search either')
-          tracks = []
-        }
-      } else {
-        tracks = looseTracks
-      }
-    }
-    
+
     if (tracks.length === 0) {
       return res.status(404).json({ error: 'Track not found' })
     }

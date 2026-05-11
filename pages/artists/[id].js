@@ -483,9 +483,12 @@ export default function ArtistPage({ initialArtist, initialHotTabs = [], initial
         result.push({ type: 'single', tab: tabs[0] });
         return;
       }
-      // 多份譜：標題用「呢組代表嘅 key」（最短）— Medley 會分兩行「念念不忘」「耿耿於怀」，唔用第一份譜嘅全名
+      // 多份譜：標題用「可讀性最高嘅 key」：優先有空格嘅版本（英文歌名），其次最短 key
       const pool = [...new Set([rootKey, ...(keys || [])])].filter(Boolean);
-      const displayKey = pool.reduce((a, b) => (a.length <= b.length ? a : b));
+      const readable = pool.filter(k => /\s/.test(k));
+      const displayKey = readable.length > 0
+        ? readable.reduce((a, b) => (a.length <= b.length ? a : b))
+        : pool.reduce((a, b) => (a.length <= b.length ? a : b));
       result.push({ type: 'group', title: displayKey, representative: sorted[0], versions: sorted });
     });
     return result;
@@ -1201,6 +1204,7 @@ export async function getStaticProps({ params }) {
     };
   } catch (e) {
     console.error('[artists/[id]] getStaticProps:', e?.message);
-    return { notFound: true };
+    // 暫時性 Firestore 錯誤：唔返回 notFound，讓頁面用 client-side fetch 兜底，30秒後重試
+    return { props: { initialArtist: null, initialHotTabs: [], initialAllTabs: [] }, revalidate: 30 };
   }
 }
