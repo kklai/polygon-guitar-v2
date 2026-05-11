@@ -35,10 +35,13 @@ const limit = limitArg ? parseInt(limitArg.split('=')[1], 10) : null
 const app = initializeApp({ credential: cert(serviceAccount) })
 const db = getFirestore(app)
 
+// Keep in sync with lib/tabs.js generateTabSlug — must strip URL-unsafe chars
+// (parens, slashes, etc.) so the slug doesn't break Next.js / Firestore lookup.
 function generateTabSlug(artistName, title) {
   const slugify = (s) =>
     (s || '')
       .trim()
+      .replace(/[?!.,;:'"()\[\]{}@#$%^&*+=|\\/<>~`]/g, '')
       .replace(/\s+/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-+|-+$/g, '')
