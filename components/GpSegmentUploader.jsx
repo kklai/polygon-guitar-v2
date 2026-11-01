@@ -70,8 +70,8 @@ export default function GpSegmentUploader({
     try {
       try {
         uploadResult = await uploadGpFile(fileToProcess, songTitle)
-      } catch (cloudinaryErr) {
-        console.log('Cloudinary failed, trying Firebase...', cloudinaryErr)
+      } catch (r2Err) {
+        console.log('R2 failed, trying Firebase...', r2Err)
         uploadResult = await uploadGpFileToFirebase(fileToProcess, songTitle)
       }
       setUploadedFile(uploadResult)
@@ -236,7 +236,7 @@ export default function GpSegmentUploader({
       cloudinaryPublicId: uploadedFile.publicId || uploadedFile.cloudinaryPublicId || null,
       fileUrl: uploadedFile.url || null,
       filePath: uploadedFile.path || null,
-      storageType: uploadedFile.path ? 'firebase' : 'cloudinary',
+      storageType: uploadedFile.storageType || (uploadedFile.path ? 'firebase' : 'r2'),
       startBar: parseInt(startBar) || 1,
       endBar: parseInt(endBar) || 1,
       originalFilename: uploadedFile.originalFilename || file?.name || 'unknown.gp',

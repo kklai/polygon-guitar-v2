@@ -20,7 +20,8 @@ const nextConfig = {
   images: {
     remotePatterns: [
       { hostname: 'i.ytimg.com' },           // YouTube 縮圖
-      { hostname: 'res.cloudinary.com' },    // Cloudinary
+      { hostname: 'res.cloudinary.com' },    // Cloudinary（舊圖）
+      { hostname: 'pub-4858601f679f4a6aaa21489fa8d9c0e8.r2.dev' }, // Cloudflare R2
       { hostname: 'upload.wikimedia.org' },  // 維基百科
       { hostname: 'i.scdn.co' },             // Spotify
       { hostname: 'mosaic.scdn.co' },        // Spotify mosaic

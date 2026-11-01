@@ -8,8 +8,7 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 import { useRouter } from 'next/router'
 
 // Hardcoded so we don't hit Firebase on every page visit
-const SITE_LOGO_ICON_URL = 'https://res.cloudinary.com/drld2cjpo/image/upload/v1775023265/artists/site_logo_1775023264527.png'
-const SITE_LOGO_TEXT_URL = 'https://res.cloudinary.com/drld2cjpo/image/upload/v1774852951/artists/site_logo_1774852951511.png'
+const SITE_LOGO_TEXT_URL = 'https://pub-4858601f679f4a6aaa21489fa8d9c0e8.r2.dev/site/logo.png'
 const SITE_NAME = 'Polygon 結他譜'
 
 /** 頂欄選單：顯示／隱藏 Admin「View as」浮動掣（樣式參考深底黃盾牌 pill） */
@@ -135,14 +134,7 @@ export default function Navbar() {
         <div className="flex justify-between relative z-10 bg-[#FFD700] mt-1 mb-1" style={{ height: '4.4rem' }}>
           {/* Logo + 副標題 */}
           <div className="flex items-center">
-            <Link href="/" className="flex items-center gap-2">
-              <img
-                src={SITE_LOGO_ICON_URL}
-                alt=""
-                loading="eager"
-                decoding="async"
-                style={{ height: 50, width: 'auto' }}
-              />
+            <Link href="/" className="flex items-center">
               <div className="flex flex-col justify-center">
                 <div className="relative" style={{ maxWidth: 155 }}>
                   <img
@@ -150,7 +142,7 @@ export default function Navbar() {
                     alt={SITE_NAME}
                     loading="eager"
                     decoding="async"
-                    style={{ maxWidth: 155, marginTop: 4, marginBottom: 3 }}
+                    style={{ maxWidth: 155, marginTop: -8, marginBottom: 3 }}
                   />
                   {/* 隱藏按鈕：「G」上面（用 div 避免 <a> 嵌套 <a> 的 HTML 錯誤） */}
                   <div
@@ -168,7 +160,7 @@ export default function Navbar() {
                     }}
                   />
                 </div>
-                <span className="text-black tracking-[0.2em] navbar-tagline" style={{ fontSize: '1rem', lineHeight: '1.2rem'}}>
+                <span className="text-black tracking-[0.2em] navbar-tagline" style={{ fontSize: '1rem', lineHeight: '0.7rem'}}>
                   香港廣東歌結他譜網
                 </span>
               </div>
