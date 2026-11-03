@@ -8,7 +8,8 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 import { useRouter } from 'next/router'
 
 // Hardcoded so we don't hit Firebase on every page visit
-const SITE_LOGO_TEXT_URL = 'https://pub-4858601f679f4a6aaa21489fa8d9c0e8.r2.dev/site/logo.png'
+const SITE_LOGO_ICON_URL = 'https://pub-4858601f679f4a6aaa21489fa8d9c0e8.r2.dev/site/icon.png?v=2'
+const SITE_LOGO_TEXT_URL = 'https://pub-4858601f679f4a6aaa21489fa8d9c0e8.r2.dev/site/logo-v3.png'
 const SITE_NAME = 'Polygon 結他譜'
 
 /** 頂欄選單：顯示／隱藏 Admin「View as」浮動掣（樣式參考深底黃盾牌 pill） */
@@ -134,7 +135,14 @@ export default function Navbar() {
         <div className="flex justify-between relative z-10 bg-[#FFD700] mt-1 mb-1" style={{ height: '4.4rem' }}>
           {/* Logo + 副標題 */}
           <div className="flex items-center">
-            <Link href="/" className="flex items-center">
+            <Link href="/" className="flex items-center gap-2">
+              <img
+                src={SITE_LOGO_ICON_URL}
+                alt=""
+                loading="eager"
+                decoding="async"
+                style={{ height: 50, width: 'auto' }}
+              />
               <div className="flex flex-col justify-center">
                 <div className="relative" style={{ maxWidth: 155 }}>
                   <img
@@ -160,7 +168,7 @@ export default function Navbar() {
                     }}
                   />
                 </div>
-                <span className="text-black tracking-[0.2em] navbar-tagline" style={{ fontSize: '1rem', lineHeight: '0.7rem'}}>
+                <span className="text-black tracking-[0.2em] navbar-tagline" style={{ fontSize: '1rem', lineHeight: '0.7rem', marginTop: 5, marginBottom: -10, whiteSpace: 'nowrap' }}>
                   香港廣東歌結他譜網
                 </span>
               </div>

@@ -52,3 +52,6 @@ artists-export.json
 artists-back.json
 artists-backup.json
 artists-*.tsv
+
+polygon-images
+polygon-images/*
