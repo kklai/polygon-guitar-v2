@@ -456,6 +456,17 @@ export default function EditTab() {
           const res = await fetch('/api/search-data?only=artists')
           const apiData = await res.json()
           const artists = apiData?.artists || []
+          // 搜尋快取可能過時：搵唔到嘅歌手直接讀 artists 文件，避免歌手名欄位空白
+          const tabArtistIds = [effectiveArtistId, ...(data.artists || []).map(a => a?.id)].filter(Boolean)
+          const missingIds = [...new Set(tabArtistIds)].filter(
+            aid => !artists.some(a => a.id && a.id.toLowerCase() === aid.toLowerCase())
+          )
+          for (const aid of missingIds) {
+            const snap = await getDoc(doc(db, 'artists', aid))
+            if (!snap.exists()) continue
+            const d = snap.data()
+            artists.push({ ...d, id: snap.id, photo: d.photoURL || d.wikiPhotoURL || d.photo || null })
+          }
           searchDataArtists = artists
           const match = artists.find(a => a.id === effectiveArtistId || (a.id && a.id.toLowerCase() === effectiveArtistId.toLowerCase()))
           if (match) {
