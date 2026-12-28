@@ -1157,12 +1157,13 @@ export async function getStaticProps({ params }) {
       if (decoded !== id) id = decoded;
     } catch (_) { /* keep id */ }
     const artistData = await getArtistByIdOrSlug(id);
-    if (!artistData) return { notFound: true };
+    // revalidate：歌手改名／合併後，404 同 redirect 唔可以永久快取
+    if (!artistData) return { notFound: true, revalidate: 60 };
     const artistId = artistData.id;
 
     const expectedSlug = getArtistSlug(artistData) || artistId;
     if (expectedSlug !== id) {
-      return { redirect: { destination: `/artists/${encodeURIComponent(expectedSlug)}`, permanent: false } };
+      return { redirect: { destination: `/artists/${encodeURIComponent(expectedSlug)}`, permanent: false }, revalidate: 60 };
     }
 
     const cached = await getArtistPageCache(artistId);
