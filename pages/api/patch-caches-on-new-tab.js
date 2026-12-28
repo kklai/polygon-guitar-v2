@@ -22,6 +22,7 @@
 
 import { getAdminDb } from '@/lib/admin-db'
 import { bustSearchDataApiCache } from '@/lib/searchData'
+import { encodeSearchData, decodeSearchData } from '@/lib/searchCacheCodec'
 import { bustHomeDataApiCache } from '@/lib/homeData'
 import { pacificTime } from '@/lib/logTime'
 import { getTabArtistId, getTabArtistIds } from '@/lib/tabs'
@@ -96,7 +97,8 @@ async function patchCacheDoc(adminDb, docId, patchFn) {
     }
 
     const docData = snap.data()
-    const payload = docData?.data
+    const isSearchData = docId === 'searchData'
+    const payload = isSearchData ? decodeSearchData(docData) : docData?.data
     if (!payload) {
       console.log(`[patch-caches] cache/${docId} has no data field, skipping at ${pacificTime()}`)
       return false
@@ -108,14 +110,24 @@ async function patchCacheDoc(adminDb, docId, patchFn) {
       return false
     }
 
-    const size = JSON.stringify(patched).length
-    if (size > MAX_CACHE_BYTES) {
-      console.warn(`[patch-caches] cache/${docId} would be ${Math.round(size / 1024)}KB, skipping patch at ${pacificTime()}`)
-      return false
+    // searchData 以 gzip 儲存（encodeSearchData 超出上限會 throw）；其他快取照舊
+    let fields
+    let size
+    if (isSearchData) {
+      const dataGz = encodeSearchData(patched)
+      fields = { dataGz }
+      size = dataGz.length
+    } else {
+      size = JSON.stringify(patched).length
+      if (size > MAX_CACHE_BYTES) {
+        console.warn(`[patch-caches] cache/${docId} would be ${Math.round(size / 1024)}KB, skipping patch at ${pacificTime()}`)
+        return false
+      }
+      fields = { data: patched }
     }
 
     const { FieldValue } = await import('firebase-admin/firestore')
-    await ref.set({ data: patched, updatedAt: FieldValue.serverTimestamp() })
+    await ref.set({ ...fields, updatedAt: FieldValue.serverTimestamp() })
     console.log(`[patch-caches] cache/${docId} patched (1 read, 1 write, ${Math.round(size / 1024)}KB) in ${Date.now() - startMs}ms at ${pacificTime()}`)
     return true
   } catch (e) {
@@ -322,7 +334,7 @@ async function handleTabAction(adminDb, tab, action) {
       let firestorePrefetchFailed = false
       try {
         const sdSnap = await adminDb.collection('cache').doc('searchData').get()
-        const sdPayload = sdSnap.exists ? sdSnap.data()?.data : null
+        const sdPayload = sdSnap.exists ? decodeSearchData(sdSnap.data()) : null
         const curArtists = Array.isArray(sdPayload?.artists) ? sdPayload.artists : []
         const seen = new Set(curArtists.map((a) => a.id))
         for (let i = 0; i < artistIds.length; i++) {
